@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { synthesizeAudio } from './synth-audio.mjs';
+import { generateWordcraftWav } from './synth-audio.mjs';
 import { synthesizeSharkAudio } from './synth-shark-audio.mjs';
 
 const args = process.argv.slice(2);
@@ -35,7 +35,7 @@ const CONFIGS = {
     globalHandle: '__WORDCRAFT',
     posterSec: overrideSec ? Math.min(1.0, overrideSec * 0.5) : 5.8,
     sheetFracs: [0.08, 0.27, 0.41, 0.58, 0.73, 0.93],
-    synth: (wavPath, dur) => synthesizeAudio(wavPath, dur),
+    synth: (wavPath, dur) => generateWordcraftWav(wavPath, { durationSec: dur }),
     prefix: 'words-only-cinema'
   }
 };
