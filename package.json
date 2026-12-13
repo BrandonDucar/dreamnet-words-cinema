@@ -1,0 +1,15 @@
+{
+  "name": "dreamnet-words-cinema",
+  "version": "2.1.0",
+  "type": "module",
+  "private": false,
+  "description": "Always-on cloud & local deterministic words-only cinema engine (APEX Tiger Shark & Whale + WORDCRAFT) with 48 kHz procedural stereo audio and GitHub Actions rendering.",
+  "scripts": {
+    "render:wordcraft": "node scripts/render-cloud.mjs --film wordcraft",
+    "render:apex": "node scripts/render-cloud.mjs --film apex",
+    "smoke": "node scripts/render-cloud.mjs --film wordcraft --seconds 2"
+  },
+  "devDependencies": {
+    "playwright": "^1.52.0"
+  }
+}
