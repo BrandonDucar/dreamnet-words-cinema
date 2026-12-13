@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>APEX V2 — Photoreal Non-Overlapping Word-Halftone Tiger Shark &amp; Whale Cinema</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #020917;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    background: #020917;
+  }
+</style>
+</head>
+<body>
+<canvas id="out"></canvas>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const W = Number(params.get('w') || 720);
+  const H = Number(params.get('h') || 1280);
+  const FPS = 30;
+  const DURATION = 30.0;
+  const TOTAL_FRAMES = Math.round(DURATION * FPS);
+  const isVertical = H > W;
+
+  const outCanvas = document.getElementById('out');
+  outCanvas.width = W;
+  outCanvas.height = H;
+  const outCtx = outCanvas.getContext('2d', { alpha: false });
+  outCtx.textBaseline = 'middle';
+  outCtx.textAlign = 'left';
+
+  // Offscreen mathematical lighting & anatomical region field (NEVER displayed directly!)
+  // Output canvas ONLY receives ctx.fillText() calls sampled from this studio-lit field -> 100% crisp non-overlapping words!
+  const SCALE = 0.5;
+  const LW = Math.round(W * SCALE);
+  const LH = Math.round(H * SCALE);
+
+  const litCanvas = document.createElement('canvas');
+  litCanvas.width = LW;
+  litCanvas.height = LH;
+  const litCtx = litCanvas.getContext('2d', { willReadFrequently: true });
+
+  const regCanvas = document.createElement('canvas');
+  regCanvas.width = LW;
+  regCanvas.height = LH;
+  const regCtx = regCanvas.getContext('2d', { willReadFrequently: true });
+
+  // Region IDs encoded cleanly in Red channel (0..11) for exact anatomical part naming!
+  const REG = {
+    OCEAN: 10,
+    SURFACE: 25,
+    SUNBEAM: 40,
+    WHALE_BODY: 60,
+    WHALE_RIB: 80,
+    WHALE_FLUKE: 100,
+    PLUME: 120,
+    SHARK_BODY: 145,
+    SHARK_STRIPE: 165,
+    SHARK_FIN: 185,
+    SHARK_BELLY: 205,
+    SHARK_JAW: 225,
+    BUBBLE: 245
+  };
+
+  // Continuous, crisp, non-overlapping ticker text streams per anatomical region
+  const STREAMS = {
+    OCEAN: 'OCEAN·DEEP·PELAGIC·BLUE·CURRENT·ABYSS·TIDE·WATER·SWELL·DEPTH·',
+    SURFACE: 'SURFACE·SUNLIGHT·RIPPLE·WAVE·MIRROR·GLINT·REFRACTION·SKY·CREST·',
+    SUNBEAM: 'SUNBEAM·CAUSTIC·LIGHT·RAY·SHIMMER·SURFACE·GLOW·',
+    WHALE_BODY: 'WHALE·CARCASS·BLUBBER·BALEEN·SPINE·FLANK·HEAD·TALLOW·WHALE·',
+    WHALE_RIB: 'RIBCAGE·WHALE·BONE·RIB·VERTEBRA·MARROW·SKELETON·SPINE·',
+    WHALE_FLUKE: 'WHALE·FLUKE·TAIL·LOBE·CARCASS·DRIFT·FIN·WHALE·',
+    PLUME: 'CRIMSON·SCENT·PLUME·FEAST·OIL·SLICK·STRIKE·CLOUD·',
+    SHARK_BODY: 'TIGER·SHARK·PREDATOR·APEX·MUSCLE·FLANK·GILL·SNOUT·LATERAL·',
+    SHARK_STRIPE: 'TIGER·STRIPE·BAR·MARKING·DARK·STRIPE·TIGER·',
+    SHARK_FIN: 'DORSAL·FIN·PECTORAL·WING·CAUDAL·TAIL·THRUST·APEX·',
+    SHARK_BELLY: 'BELLY·IVORY·VENTRAL·UNDERBELLY·SHARK·SILVER·',
+    SHARK_JAW: 'SERRATED·JAW·TOOTH·BITE·SNAP·FANG·GUM·STRIKE·',
+    BUBBLE: 'BUBBLE·FOAM·SURGE·AIR·SPRAY·OXYGEN·WAKE·'
+  };
+
+  function regionStream(rVal) {
+    if (rVal >= 235) return STREAMS.BUBBLE;
+    if (rVal >= 215) return STREAMS.SHARK_JAW;
+    if (rVal >= 195) return STREAMS.SHARK_BELLY;
+    if (rVal >= 175) return STREAMS.SHARK_FIN;
+    if (rVal >= 155) return STREAMS.SHARK_STRIPE;
+    if (rVal >= 133) return STREAMS.SHARK_BODY;
+    if (rVal >= 110) return STREAMS.PLUME;
+    if (rVal >= 90) return STREAMS.WHALE_FLUKE;
+    if (rVal >= 70) return STREAMS.WHALE_RIB;
+    if (rVal >= 50) return STREAMS.WHALE_BODY;
+    if (rVal >= 33) return STREAMS.SUNBEAM;
+    if (rVal >= 18) return STREAMS.SURFACE;
+    return STREAMS.OCEAN;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rng = mulberry32(77202612);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  // Precomputed deterministic feeding bubbles (large enough for crisp readable multi-letter clusters, zero stray 1-letter dots!)
+  const bubbles = [];
+  for (let i = 0; i < 42; i++) {
+    bubbles.push({
+      x: rng(),
+      y: rng(),
+      r: 6.0 + rng() * 6.0,
+      vy: 0.045 + rng() * 0.085,
+      phase: rng() * Math.PI * 2
+    });
+  }
+
+  const strikeClouds = [];
+  for (let i = 0; i < 65; i++) {
+    strikeClouds.push({
+      spawn: 12.8 + rng() * 7.2,
+      life: 2.5 + rng() * 4.5,
+      ox: (rng() - 0.5) * 32,
+      oy: (rng() - 0.5) * 20,
+      vx: (rng() - 0.5) * 22,
+      vy: -(12 + rng() * 32),
+      r0: 6 + rng() * 14,
+      isBubble: rng() > 0.45
+    });
+  }
+
+  // Draw an UNMISTAKABLE, SCULPTED, HIGH-CONTRAST FLOATING WHALE CARCASS!
+  // Warm alabaster-bone + weathered taupe skin + unmistakable whale head, arched back, curved ivory ribs & twin tail flukes!
+  function drawWhaleScene(lCtx, rCtx, t, camZoom, camX, camY, strikeImpulse) {
+    // Positioned cleanly in upper-middle water column right below the sunlit waves!
+    const wx = LW * (isVertical ? 0.52 : 0.54) + camX + Math.sin(t * 0.55) * 5 + strikeImpulse * 6;
+    const wy = LH * (isVertical ? 0.28 : 0.30) + camY + Math.cos(t * 0.65) * 3.5;
+    const wLen = (isVertical ? LW * 0.88 : LW * 0.68) * camZoom;
+    const tilt = (isVertical ? 0.14 : 0.08) + Math.sin(t * 0.45) * 0.025 + strikeImpulse * 0.03;
+
+    const drawOn = (ctx, isReg) => {
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.rotate(tilt);
+
+      const L = wLen;
+      const Hw = L * 0.21;
+
+      // 1. SWEEPING HORIZONTAL-ANGLE WHALE TAIL FLUKES (broad notched fluke silhouette!)
+      ctx.beginPath();
+      ctx.moveTo(L * 0.30, -Hw * 0.10);
+      ctx.bezierCurveTo(L * 0.38, -Hw * 0.18, L * 0.45, -Hw * 0.65, L * 0.54, -Hw * 0.88);
+      ctx.quadraticCurveTo(L * 0.50, -Hw * 0.32, L * 0.45, -Hw * 0.03);
+      ctx.lineTo(L * 0.43, Hw * 0.02); // authentic central tail notch!
+      ctx.quadraticCurveTo(L * 0.50, Hw * 0.26, L * 0.51, Hw * 0.74);
+      ctx.bezierCurveTo(L * 0.41, Hw * 0.44, L * 0.36, Hw * 0.20, L * 0.29, Hw * 0.12);
+      ctx.closePath();
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.WHALE_FLUKE},0,0)`;
+        ctx.fill();
+      } else {
+        const fg = ctx.createLinearGradient(L * 0.32, -Hw * 0.85, L * 0.50, Hw * 0.75);
+        fg.addColorStop(0, '#fff4df');
+        fg.addColorStop(0.5, '#d4bfa0');
+        fg.addColorStop(1, '#6f5c49');
+        ctx.fillStyle = fg;
+        ctx.fill();
+      }
+
+      // 2. SLEEK ORGANIC WHALE BODY + BROAD BLUNT HEAD + TAPERED TAIL STOCK
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.50, Hw * 0.06); // rounded whale rostrum/nose
+      ctx.bezierCurveTo(-L * 0.48, -Hw * 0.58, -L * 0.26, -Hw * 0.76, -L * 0.04, -Hw * 0.62); // massive domed brow
+      ctx.bezierCurveTo(L * 0.12, -Hw * 0.50, L * 0.22, -Hw * 0.24, L * 0.36, -Hw * 0.08); // sleek tapered peduncle top
+      ctx.lineTo(L * 0.36, Hw * 0.09); // slender tail stock
+      ctx.bezierCurveTo(L * 0.20, Hw * 0.26, L * 0.08, Hw * 0.54, -L * 0.12, Hw * 0.54); // curved belly
+      ctx.bezierCurveTo(-L * 0.34, Hw * 0.52, -L * 0.50, Hw * 0.34, -L * 0.50, Hw * 0.06); // broad baleen lower jaw
+      ctx.closePath();
+
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.WHALE_BODY},0,0)`;
+        ctx.fill();
+      } else {
+        // Warm sunlit ivory-sand dorsal top -> warm weathered taupe mid -> deep bronze-slate belly shadow (POPS against blue ocean!)
+        const bg = ctx.createLinearGradient(0, -Hw * 0.78, 0, Hw * 0.58);
+        bg.addColorStop(0.0, '#fff7e6');
+        bg.addColorStop(0.24, '#e6d3b3');
+        bg.addColorStop(0.58, '#a68d70');
+        bg.addColorStop(0.86, '#5c493a');
+        bg.addColorStop(1.0, '#362a24');
+        ctx.fillStyle = bg;
+        ctx.fill();
+
+        // Subtle sunlit dorsal rim highlight
+        ctx.strokeStyle = 'rgba(255, 250, 232, 0.85)';
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+
+        // Whale mouth / baleen curve + ventral throat pleats (instant visual whale recognition!)
+        ctx.strokeStyle = 'rgba(42, 30, 22, 0.72)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-L * 0.46, Hw * 0.16);
+        ctx.quadraticCurveTo(-L * 0.30, Hw * 0.28, -L * 0.18, Hw * 0.08);
+        ctx.stroke();
+
+        for (let p = 0; p < 5; p++) {
+          ctx.strokeStyle = 'rgba(65, 50, 38, 0.48)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-L * 0.42 + p * 4, Hw * 0.28 + p * 3.8);
+          ctx.quadraticCurveTo(-L * 0.22, Hw * 0.45 + p * 3.5, -L * 0.04, Hw * 0.38 + p * 2.5);
+          ctx.stroke();
+        }
+      }
+
+      // 3. LONG SWEEPING WHALE PECTORAL FLIPPER (hangs down cleanly on left-mid)
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.18, Hw * 0.32);
+      ctx.quadraticCurveTo(-L * 0.28, Hw * 0.86, -L * 0.15, Hw * 1.18);
+      ctx.quadraticCurveTo(-L * 0.08, Hw * 0.84, -L * 0.09, Hw * 0.38);
+      ctx.closePath();
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.WHALE_FLUKE},0,0)`;
+        ctx.fill();
+      } else {
+        const pg = ctx.createLinearGradient(-L * 0.2, Hw * 0.3, -L * 0.15, Hw * 1.18);
+        pg.addColorStop(0, '#d6c2a3');
+        pg.addColorStop(1, '#58483c');
+        ctx.fillStyle = pg;
+        ctx.fill();
+      }
+
+      // 4. EXPOSED CURVED IVORY RIBCAGE & WARM CRIMSON FEEDING CAVITY (Right-mid torso)
+      if (!isReg) {
+        const cavG = ctx.createRadialGradient(L * 0.02, Hw * 0.14, 4, L * 0.02, Hw * 0.14, Hw * 0.56);
+        const biteBoost = smoothstep(12.2, 15.0, t);
+        cavG.addColorStop(0, `rgba(${Math.round(lerp(155, 225, biteBoost))}, 38, 42, 0.92)`);
+        cavG.addColorStop(0.55, 'rgba(115, 32, 34, 0.65)');
+        cavG.addColorStop(1, 'rgba(90, 42, 36, 0)');
+        ctx.fillStyle = cavG;
+        ctx.beginPath();
+        ctx.ellipse(L * 0.03, Hw * 0.16, L * 0.16, Hw * 0.42, 0.05, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgb(${REG.PLUME},0,0)`;
+        ctx.beginPath();
+        ctx.ellipse(L * 0.03, Hw * 0.18, L * 0.14, Hw * 0.34, 0.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 6 crisp ivory curved ribs arched across the carcass opening
+      for (let rb = 0; rb < 6; rb++) {
+        const rx = -L * 0.07 + rb * (L * 0.042);
+        ctx.beginPath();
+        ctx.moveTo(rx, -Hw * 0.36);
+        ctx.quadraticCurveTo(rx + L * 0.035, Hw * 0.04, rx - L * 0.01, Hw * 0.48);
+        ctx.strokeStyle = isReg ? `rgb(${REG.WHALE_RIB},0,0)` : '#fff3db';
+        ctx.lineWidth = isReg ? 5.5 : 4.2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    };
+
+    drawOn(lCtx, false);
+    drawOn(rCtx, true);
+
+    return {
+      biteX: wx + Math.cos(tilt) * (wLen * 0.03) - Math.sin(tilt) * (wLen * 0.05),
+      biteY: wy + Math.sin(tilt) * (wLen * 0.03) + Math.cos(tilt) * (wLen * 0.05)
+    };
+  }
+
+  // Draw a RAZOR-SHARP, PHOTOREALISTIC TIGER SHARK with true sinusoidal spine kinematics,
+  // jet-black vertical tiger stripes, glowing dorsal rim light, 5 crisp gill slits, ivory belly & hinged biting jaw!
+  function drawSharkScene(lCtx, rCtx, cfg, t) {
+    const {
+      cx, cy, lengthPx, dir, angle, roll,
+      swimFreq, swimPhase, tailAmp, headShake,
+      jawOpen, depthFog
+    } = cfg;
+
+    // Sample 26 spline points along shark spine from snout (u=0) to tail tip (u=1)
+    const N = 26;
+    const spine = [];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const env = 0.04 + Math.pow(u, 1.75) * tailAmp;
+      const wave = Math.sin(t * swimFreq - u * 5.2 + swimPhase) * env;
+      const shake = (1 - smoothstep(0.0, 0.36, u)) * headShake * Math.sin(t * 23.0);
+      const lx = (0.46 - u) * lengthPx * dir;
+      const ly = (wave + shake) * lengthPx;
+      spine.push({ u, x: lx, y: ly });
+    }
+
+    // Half-widths (dorsal top & ventral bottom) for classic muscular Tiger Shark silhouette
+    function halfWidth(u) {
+      if (u <= 0) return { top: 0, bot: 0 };
+      if (u < 0.14) {
+        const k = Math.pow(u / 0.14, 0.52);
+        return { top: 0.072 * k * lengthPx, bot: 0.058 * k * lengthPx };
+      }
+      if (u < 0.38) {
+        const k = (u - 0.14) / 0.24;
+        const arch = Math.sin(k * Math.PI);
+        return {
+          top: (0.072 + 0.040 * arch) * lengthPx,
+          bot: (0.058 + 0.032 * arch) * lengthPx
+        };
+      }
+      if (u < 0.84) {
+        const k = (u - 0.38) / 0.46;
+        const tPow = Math.pow(1 - k, 1.25);
+        return {
+          top: (0.013 + 0.059 * tPow) * lengthPx,
+          bot: (0.012 + 0.046 * tPow) * lengthPx
+        };
+      }
+      return { top: 0.012 * lengthPx, bot: 0.011 * lengthPx };
+    }
+
+    const ptAt = (u) => {
+      const f = clamp(u, 0, 1) * N;
+      const i0 = Math.min(N - 1, Math.floor(f));
+      const frac = f - i0;
+      const a = spine[i0], b = spine[i0 + 1];
+      return { x: lerp(a.x, b.x, frac), y: lerp(a.y, b.y, frac) };
+    };
+
+    const drawOn = (ctx, isReg) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+
+      // Helper to blend colors toward pelagic deep blue when distant
+      const fogBlend = (r, g, b) => {
+        const rr = Math.round(lerp(r, 8, depthFog));
+        const gg = Math.round(lerp(g, 52, depthFog));
+        const bb = Math.round(lerp(b, 128, depthFog));
+        return `rgb(${rr},${gg},${bb})`;
+      };
+
+      // 1. FAR PECTORAL FIN (behind body)
+      const pBase = ptAt(0.24);
+      ctx.beginPath();
+      ctx.moveTo(pBase.x, pBase.y + 0.02 * lengthPx);
+      ctx.quadraticCurveTo(pBase.x - dir * 0.08 * lengthPx, pBase.y + 0.12 * lengthPx, pBase.x - dir * 0.15 * lengthPx, pBase.y + 0.14 * lengthPx);
+      ctx.lineTo(pBase.x - dir * 0.08 * lengthPx, pBase.y + 0.03 * lengthPx);
+      ctx.closePath();
+      ctx.fillStyle = isReg ? `rgb(${REG.SHARK_FIN},0,0)` : fogBlend(34, 58, 86);
+      ctx.fill();
+
+      // 2. TALL SWEPT FIRST DORSAL FIN + SECOND DORSAL FIN
+      const dLead = ptAt(0.28);
+      const dMid = ptAt(0.41);
+      const dTrail = ptAt(0.45);
+      ctx.beginPath();
+      ctx.moveTo(dLead.x, dLead.y - halfWidth(0.28).top * 0.85);
+      ctx.quadraticCurveTo(dLead.x - dir * 0.07 * lengthPx, dLead.y - 0.24 * lengthPx, dMid.x - dir * 0.04 * lengthPx, dMid.y - 0.25 * lengthPx);
+      ctx.quadraticCurveTo(dTrail.x + dir * 0.01 * lengthPx, dTrail.y - 0.13 * lengthPx, dTrail.x, dTrail.y - halfWidth(0.45).top * 0.85);
+      ctx.closePath();
+      ctx.fillStyle = isReg ? `rgb(${REG.SHARK_FIN},0,0)` : fogBlend(96, 132, 162);
+      ctx.fill();
+
+      // Small 2nd dorsal fin
+      const d2a = ptAt(0.66), d2b = ptAt(0.75);
+      ctx.beginPath();
+      ctx.moveTo(d2a.x, d2a.y - halfWidth(0.66).top * 0.8);
+      ctx.lineTo(d2b.x - dir * 0.02 * lengthPx, d2b.y - 0.082 * lengthPx);
+      ctx.lineTo(d2b.x, d2b.y - halfWidth(0.75).top * 0.8);
+      ctx.closePath();
+      ctx.fillStyle = isReg ? `rgb(${REG.SHARK_FIN},0,0)` : fogBlend(86, 122, 152);
+      ctx.fill();
+
+      // 3. CRESCENT HETEROCERCAL CAUDAL TAIL FIN (sweeping upper lobe + sharp lower lobe!)
+      const tBase = ptAt(0.83);
+      const tTip = ptAt(1.0);
+      ctx.beginPath();
+      ctx.moveTo(tBase.x, tBase.y - 0.015 * lengthPx);
+      ctx.quadraticCurveTo(tTip.x + dir * 0.02 * lengthPx, tTip.y - 0.13 * lengthPx, tTip.x - dir * 0.08 * lengthPx, tTip.y - 0.25 * lengthPx);
+      ctx.quadraticCurveTo(tTip.x - dir * 0.01 * lengthPx, tTip.y - 0.06 * lengthPx, tTip.x + dir * 0.05 * lengthPx, tTip.y + 0.01 * lengthPx);
+      ctx.quadraticCurveTo(tTip.x + dir * 0.02 * lengthPx, tTip.y + 0.09 * lengthPx, tTip.x - dir * 0.02 * lengthPx, tTip.y + 0.15 * lengthPx);
+      ctx.quadraticCurveTo(tBase.x - dir * 0.04 * lengthPx, tBase.y + 0.07 * lengthPx, tBase.x, tBase.y + 0.014 * lengthPx);
+      ctx.closePath();
+      ctx.fillStyle = isReg ? `rgb(${REG.SHARK_FIN},0,0)` : fogBlend(108, 146, 176);
+      ctx.fill();
+
+      // 4. FULL SCULPTED SHARK TORSO SILHOUETTE
+      ctx.beginPath();
+      // Top dorsal edge snout -> tail base
+      for (let i = 0; i <= 22; i++) {
+        const u = (i / 22) * 0.85;
+        const p = ptAt(u);
+        const hw = halfWidth(u);
+        const x = p.x;
+        const y = p.y - hw.top;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      // Bottom ventral edge tail base -> snout (with hinged jaw opening at u in [0.04, 0.15]!)
+      for (let i = 22; i >= 0; i--) {
+        const u = (i / 22) * 0.85;
+        const p = ptAt(u);
+        const hw = halfWidth(u);
+        const jawDrop = (u > 0.03 && u < 0.16)
+          ? jawOpen * 0.065 * lengthPx * Math.sin(((u - 0.03) / 0.13) * Math.PI)
+          : 0;
+        ctx.lineTo(p.x, p.y + hw.bot + jawDrop);
+      }
+      ctx.closePath();
+
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.SHARK_BODY},0,0)`;
+        ctx.fill();
+      } else {
+        // Photoreal 3D underwater top-to-bottom shading: blazing sunlit silver-cyan dorsal ridge -> crisp metallic flank -> luminous ivory belly!
+        const g = ctx.createLinearGradient(0, -0.14 * lengthPx, 0, 0.12 * lengthPx);
+        const bellyShift = clamp(0.58 - Math.sin(roll) * 0.25, 0.28, 0.78);
+        g.addColorStop(0.0, fogBlend(242, 252, 255));   // blazing sunlit dorsal edge
+        g.addColorStop(0.22, fogBlend(162, 198, 224));  // bright metallic slate-steel back
+        g.addColorStop(bellyShift, fogBlend(96, 134, 166));
+        g.addColorStop(Math.min(0.95, bellyShift + 0.16), fogBlend(236, 246, 255)); // bright silver-ivory belly!
+        g.addColorStop(1.0, fogBlend(188, 214, 232));
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
+
+      // Clip interior markings (Tiger Stripes, Ivory Belly Band, 5 Gill Slits, Dark Eye, Open Jaw & White Teeth) cleanly inside body!
+      ctx.save();
+      ctx.clip();
+
+      // 4a. Luminous Ventral Belly Band region (explicit region tagging)
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.SHARK_BELLY},0,0)`;
+        ctx.fillRect(-0.55 * lengthPx, 0.025 * lengthPx, 1.1 * lengthPx, 0.25 * lengthPx);
+      }
+
+      // 4b. UNMISTAKABLE JET-BLACK VERTICAL TIGER SHARK STRIPES!
+      for (let s = 0; s < 13; s++) {
+        const u = 0.22 + s * 0.046;
+        const p = ptAt(u);
+        const hw = halfWidth(u);
+        const stripeW = Math.max(2.2, lengthPx * 0.016 * (1 - s * 0.035));
+        ctx.beginPath();
+        ctx.moveTo(p.x + dir * stripeW * 0.4, p.y - hw.top * 1.1);
+        ctx.quadraticCurveTo(p.x - dir * stripeW * 0.8, p.y - hw.top * 0.1, p.x + dir * stripeW * 0.2, p.y + hw.bot * 0.38);
+        ctx.lineWidth = stripeW;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = isReg ? `rgb(${REG.SHARK_STRIPE},0,0)` : fogBlend(10, 22, 38);
+        ctx.stroke();
+      }
+
+      // 4c. 5 CRISP DARK GILL SLITS
+      for (let gIdx = 0; gIdx < 5; gIdx++) {
+        const u = 0.162 + gIdx * 0.0135;
+        const p = ptAt(u);
+        const hw = halfWidth(u);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - hw.top * 0.22);
+        ctx.lineTo(p.x - dir * 0.008 * lengthPx, p.y + hw.bot * 0.42);
+        ctx.lineWidth = Math.max(1.6, lengthPx * 0.006);
+        ctx.strokeStyle = isReg ? `rgb(${REG.SHARK_STRIPE},0,0)` : fogBlend(6, 16, 28);
+        ctx.stroke();
+      }
+
+      // 4d. OPEN JAW & GLEAMING WHITE SERRATED TEETH (Act III bite!)
+      if (jawOpen > 0.08) {
+        const jFront = ptAt(0.055);
+        const jBack = ptAt(0.145);
+        ctx.beginPath();
+        ctx.moveTo(jFront.x, jFront.y + 0.02 * lengthPx);
+        ctx.lineTo(jBack.x, jBack.y + 0.03 * lengthPx);
+        ctx.lineTo(jFront.x - dir * 0.02 * lengthPx, jFront.y + (0.04 + jawOpen * 0.06) * lengthPx);
+        ctx.closePath();
+        ctx.fillStyle = isReg ? `rgb(${REG.SHARK_JAW},0,0)` : fogBlend(180, 42, 48);
+        ctx.fill();
+
+        if (!isReg) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(jFront.x, jFront.y + 0.026 * lengthPx);
+          ctx.lineTo(jBack.x, jBack.y + 0.032 * lengthPx);
+          ctx.stroke();
+        }
+      }
+
+      // 4e. DARK EYE
+      const eyeP = ptAt(0.082);
+      ctx.beginPath();
+      ctx.arc(eyeP.x, eyeP.y - 0.016 * lengthPx, Math.max(2.6, lengthPx * 0.011), 0, Math.PI * 2);
+      ctx.fillStyle = isReg ? `rgb(${REG.SHARK_JAW},0,0)` : '#040914';
+      ctx.fill();
+
+      ctx.restore(); // end torso clip
+
+      // 5. NEAR WING-LIKE PECTORAL FIN (in front of torso!)
+      const pFront = ptAt(0.21);
+      const pRear = ptAt(0.32);
+      ctx.beginPath();
+      ctx.moveTo(pFront.x, pFront.y + halfWidth(0.21).bot * 0.45);
+      ctx.quadraticCurveTo(pFront.x - dir * 0.11 * lengthPx, pFront.y + 0.16 * lengthPx, pRear.x - dir * 0.09 * lengthPx, pRear.y + 0.22 * lengthPx);
+      ctx.quadraticCurveTo(pRear.x - dir * 0.02 * lengthPx, pRear.y + 0.12 * lengthPx, pRear.x, pRear.y + halfWidth(0.32).bot * 0.55);
+      ctx.closePath();
+      if (isReg) {
+        ctx.fillStyle = `rgb(${REG.SHARK_FIN},0,0)`;
+        ctx.fill();
+      } else {
+        const pfg = ctx.createLinearGradient(pFront.x, pFront.y + 0.02 * lengthPx, pRear.x, pRear.y + 0.22 * lengthPx);
+        pfg.addColorStop(0, fogBlend(152, 188, 214));
+        pfg.addColorStop(1, fogBlend(48, 76, 108));
+        ctx.fillStyle = pfg;
+        ctx.fill();
+      }
+
+      ctx.restore();
+    };
+
+    drawOn(lCtx, false);
+    drawOn(rCtx, true);
+  }
+
+  // Render full studio-lit scene into offscreen buffers, then convert 100% into CRISP NON-OVERLAPPING WORDS!
+  function renderFrame(t) {
+    const pushIn = smoothstep(11.6, 14.2, t) * (1 - smoothstep(19.6, 22.0, t));
+    const camZoom = 1.0 + pushIn * 0.24;
+    const camX = -pushIn * LW * 0.04 + Math.sin(t * 0.45) * LW * 0.015;
+    const camY = -pushIn * LH * 0.03 + Math.cos(t * 0.38) * LH * 0.01;
+    const strikeWindow = smoothstep(13.0, 14.0, t) * (1 - smoothstep(18.2, 19.8, t));
+    const strikeImpulse = strikeWindow * Math.sin(t * 20.0);
+
+    // ---------------------------------------------------------
+    // PASS A: Offscreen Photoreal Underwater Lighting & Region Field
+    // ---------------------------------------------------------
+    // 1. Rich pelagic sapphire-cobalt ocean gradient
+    const og = litCtx.createLinearGradient(0, 0, 0, LH);
+    og.addColorStop(0.0, '#6ce2ff');
+    og.addColorStop(0.11, '#1d8fd4');
+    og.addColorStop(0.36, '#0c4fa3');
+    og.addColorStop(0.72, '#06275c');
+    og.addColorStop(1.0, '#020f2b');
+    litCtx.fillStyle = og;
+    litCtx.fillRect(0, 0, LW, LH);
+
+    regCtx.fillStyle = `rgb(${REG.OCEAN},0,0)`;
+    regCtx.fillRect(0, 0, LW, LH);
+
+    // 2. Shimmering sunlit ocean surface ceiling waves (top 14%)
+    for (let w = 0; w < 9; w++) {
+      const wy = (0.02 + w * 0.014) * LH;
+      litCtx.beginPath();
+      regCtx.beginPath();
+      for (let x = 0; x <= LW; x += 18) {
+        const y = wy + Math.sin(x * 0.028 + t * (2.2 + w * 0.18) + w) * (5 + w * 0.7);
+        if (x === 0) { litCtx.moveTo(x, y); regCtx.moveTo(x, y); }
+        else { litCtx.lineTo(x, y); regCtx.lineTo(x, y); }
+      }
+      litCtx.strokeStyle = w % 2 === 0 ? 'rgba(225, 252, 255, 0.55)' : 'rgba(255, 224, 212, 0.35)';
+      litCtx.lineWidth = 7 - w * 0.4;
+      litCtx.stroke();
+      regCtx.strokeStyle = `rgb(${REG.SURFACE},0,0)`;
+      regCtx.lineWidth = 8;
+      regCtx.stroke();
+    }
+
+    // 3. Diagonal caustic sunlight shafts
+    for (let b = 0; b < 5; b++) {
+      const bx = (0.10 + b * 0.21 + Math.sin(t * 0.5 + b) * 0.03) * LW;
+      const gRay = litCtx.createLinearGradient(bx, 0, bx + LW * 0.18, LH * 0.78);
+      gRay.addColorStop(0, 'rgba(170, 245, 255, 0.30)');
+      gRay.addColorStop(1, 'rgba(170, 245, 255, 0.0)');
+      litCtx.fillStyle = gRay;
+      litCtx.beginPath();
+      litCtx.moveTo(bx - 16, 0);
+      litCtx.lineTo(bx + 22, 0);
+      litCtx.lineTo(bx + LW * 0.24, LH * 0.78);
+      litCtx.lineTo(bx + LW * 0.11, LH * 0.78);
+      litCtx.closePath();
+      litCtx.fill();
+
+      regCtx.fillStyle = `rgb(${REG.SUNBEAM},0,0)`;
+      regCtx.beginPath();
+      regCtx.moveTo(bx - 12, 0);
+      regCtx.lineTo(bx + 18, 0);
+      regCtx.lineTo(bx + LW * 0.20, LH * 0.60);
+      regCtx.lineTo(bx + LW * 0.10, LH * 0.60);
+      regCtx.closePath();
+      regCtx.fill();
+    }
+
+    // 4. Distant deep-blue ghost tiger shark
+    const baseLen = (isVertical ? LW * 0.88 : LW * 0.54) * camZoom;
+    drawSharkScene(litCtx, regCtx, {
+      cx: lerp(LW * 1.18, -LW * 0.22, ((t * 0.046 + 0.18) % 1)),
+      cy: LH * 0.68 + Math.sin(t * 0.7) * 14,
+      lengthPx: baseLen * 0.52,
+      dir: -1,
+      angle: -0.07,
+      roll: 0.15,
+      swimFreq: 4.5,
+      swimPhase: 1.4,
+      tailAmp: 0.12,
+      headShake: 0,
+      jawOpen: 0,
+      depthFog: 0.62
+    }, t);
+
+    // 5. UNMISTAKABLE WARM-IVORY FLOATING WHALE CARCASS (head, curved ribs, flipper & tail flukes!)
+    const biteTarget = drawWhaleScene(litCtx, regCtx, t, camZoom, camX, camY, strikeImpulse);
+
+    // 6. Midwater Pack Tiger Shark #2 (sweeps underneath & rolls bright silver belly!)
+    let p2x, p2y, p2ang, p2roll, p2dir;
+    if (t < 11.5) {
+      const k = smoothstep(1.2, 11.5, t);
+      p2x = lerp(LW * 1.06, LW * 0.28, k);
+      p2y = lerp(LH * 0.74, LH * 0.54, k) + Math.sin(t * 1.1) * 10;
+      p2ang = lerp(0.22, 0.36, k);
+      p2roll = lerp(0.1, 0.45, k);
+      p2dir = -1;
+    } else if (t < 21.0) {
+      const k = (t - 11.5) / 9.5;
+      p2x = lerp(LW * 0.28, LW * 0.82, smoothstep(0, 1, k));
+      p2y = lerp(LH * 0.60, LH * 0.48, Math.sin(k * Math.PI)) + LH * 0.08;
+      p2ang = lerp(-0.55, 0.25, k);
+      p2roll = Math.sin(k * Math.PI) * 0.95;
+      p2dir = 1;
+    } else {
+      const k = (t - 21.0) / 9.0;
+      p2x = lerp(LW * 0.82, -LW * 0.24, k);
+      p2y = LH * 0.62 + Math.sin(k * Math.PI * 1.4) * 16;
+      p2ang = 0.08 - k * 0.16;
+      p2roll = 0.2;
+      p2dir = -1;
+    }
+    drawSharkScene(litCtx, regCtx, {
+      cx: p2x, cy: p2y,
+      lengthPx: baseLen * 0.72,
+      dir: p2dir, angle: p2ang, roll: p2roll,
+      swimFreq: 5.4 + strikeWindow * 2.0,
+      swimPhase: 2.1,
+      tailAmp: 0.13 + strikeWindow * 0.05,
+      headShake: 0,
+      jawOpen: strikeWindow * 0.35,
+      depthFog: 0.24
+    }, t);
+
+    // 7. HERO FOREGROUND TIGER SHARK (Razor-sharp silver-slate, jet-black tiger stripes, open-jaw feeding strike!)
+    let hx, hy, hang, hroll, hdir, hjaw = 0, hshake = 0, hfreq = 5.2, hamp = 0.13;
+    if (t < 11.5) {
+      const k = smoothstep(0.0, 11.5, t);
+      hx = lerp(-LW * 0.20, LW * 1.18, k);
+      hy = LH * (isVertical ? 0.56 : 0.60) + Math.sin(k * Math.PI * 1.3) * LH * 0.06;
+      hang = Math.cos(k * Math.PI * 1.3) * 0.12;
+      hroll = -0.12 + Math.sin(t * 0.9) * 0.12;
+      hdir = 1;
+    } else if (t < 20.8) {
+      const approach = smoothstep(11.5, 13.5, t);
+      const release = smoothstep(18.0, 20.8, t);
+      const hold = approach * (1 - release);
+      const tx = biteTarget.biteX - baseLen * 0.34;
+      const ty = biteTarget.biteY + baseLen * 0.16;
+      hx = lerp(-LW * 0.16, tx, approach) + release * LW * 0.72;
+      hy = lerp(LH * 0.76, ty, approach) + release * LH * 0.16;
+      hang = lerp(-0.42, -0.34, approach) + release * 0.45;
+      hroll = hold * (0.28 + 0.18 * Math.sin(t * 8.0));
+      hdir = 1;
+      hjaw = smoothstep(12.4, 13.4, t) * (1 - smoothstep(13.8, 14.3, t) * 0.5) * (1 - release);
+      hshake = hold * 0.048;
+      hfreq = 5.4 + hold * 4.8;
+      hamp = 0.14 + hold * 0.09;
+    } else {
+      const k = (t - 20.8) / 9.2;
+      hx = lerp(LW * 1.22, -LW * 0.22, k);
+      hy = LH * (isVertical ? 0.58 : 0.62) + Math.sin(k * Math.PI) * LH * 0.06;
+      hang = 0.06 - k * 0.12;
+      hroll = -0.08 + Math.sin(t * 1.0) * 0.15;
+      hdir = -1;
+    }
+
+    drawSharkScene(litCtx, regCtx, {
+      cx: hx, cy: hy,
+      lengthPx: baseLen * (isVertical ? 1.02 : 0.92),
+      dir: hdir, angle: hang, roll: hroll,
+      swimFreq: hfreq, swimPhase: 0.4,
+      tailAmp: hamp, headShake: hshake,
+      jawOpen: hjaw, depthFog: 0.0
+    }, t);
+
+    // 8. Feeding Burst Crimson Clouds & Rising Luminous Bubbles
+    for (let i = 0; i < strikeClouds.length; i++) {
+      const sc = strikeClouds[i];
+      const age = t - sc.spawn;
+      if (age < 0 || age > sc.life) continue;
+      const u = age / sc.life;
+      const px = biteTarget.biteX + sc.ox + sc.vx * age;
+      const py = biteTarget.biteY + sc.oy + sc.vy * age;
+      const rad = sc.r0 * (0.7 + u * 0.9);
+      const a = smoothstep(0, 0.15, u) * (1 - smoothstep(0.55, 1.0, u));
+      if (sc.isBubble) {
+        litCtx.fillStyle = `rgba(225, 252, 255, ${(a * 0.85).toFixed(3)})`;
+        litCtx.beginPath(); litCtx.arc(px, py, rad * 0.55, 0, Math.PI * 2); litCtx.fill();
+        regCtx.fillStyle = `rgb(${REG.BUBBLE},0,0)`;
+        regCtx.beginPath(); regCtx.arc(px, py, rad * 0.55, 0, Math.PI * 2); regCtx.fill();
+      } else {
+        litCtx.fillStyle = `rgba(218, 48, 52, ${(a * 0.72).toFixed(3)})`;
+        litCtx.beginPath(); litCtx.arc(px, py, rad, 0, Math.PI * 2); litCtx.fill();
+        regCtx.fillStyle = `rgb(${REG.PLUME},0,0)`;
+        regCtx.beginPath(); regCtx.arc(px, py, rad, 0, Math.PI * 2); regCtx.fill();
+      }
+    }
+
+    for (let i = 0; i < bubbles.length; i++) {
+      const b = bubbles[i];
+      const bx = ((b.x + Math.sin(t * 1.4 + b.phase) * 0.015) % 1 + 1) % 1 * LW;
+      const by = ((b.y - t * b.vy) % 1 + 1) % 1 * LH;
+      litCtx.fillStyle = 'rgba(210, 248, 255, 0.72)';
+      litCtx.beginPath(); litCtx.arc(bx, by, b.r * 0.55, 0, Math.PI * 2); litCtx.fill();
+      regCtx.fillStyle = `rgb(${REG.BUBBLE},0,0)`;
+      regCtx.beginPath(); regCtx.arc(bx, by, b.r * 0.55, 0, Math.PI * 2); regCtx.fill();
+    }
+
+    // ---------------------------------------------------------
+    // PASS B: PHOTOREAL NON-OVERLAPPING TYPOGRAPHIC HALFTONE RENDER!
+    // Every single pixel on #out is drawn STRICTLY with ctx.fillText()!
+    // ZERO overlapping letters, ZERO filled shapes, RAZOR-SHARP readability + crystal-clear image!
+    // ---------------------------------------------------------
+    outCtx.clearRect(0, 0, W, H);
+
+    const litData = litCtx.getImageData(0, 0, LW, LH).data;
+    const regData = regCtx.getImageData(0, 0, LW, LH).data;
+
+    // Tight, crystal-clear character matrix (each character cleanly spaced -> photoreal detail + legible words!)
+    const charW = isVertical ? 6.4 : 7.0;
+    const rowH = isVertical ? 8.6 : 9.0;
+    const fontPx = isVertical ? 9.6 : 10.2;
+    const cols = Math.floor(W / charW);
+    const rows = Math.floor(H / rowH);
+    const fontStrBold = `700 ${fontPx}px "Consolas", "Courier New", monospace`;
+    const fontStrNorm = `600 ${fontPx - 0.8}px "Consolas", "Courier New", monospace`;
+    const fontStrSubject = `800 ${fontPx + 1.0}px "Consolas", "Courier New", monospace`;
+
+    // Slight gentle word-scroll shift by row for living typographic texture
+    for (let row = 0; row < rows; row++) {
+      const cy = (row + 0.5) * rowH;
+      const ly = clamp(Math.floor(cy * SCALE), 0, LH - 1);
+      const rowOffset = (row * 7) % 41;
+
+      for (let col = 0; col < cols; col++) {
+        const cx = col * charW;
+        const lx = clamp(Math.floor((cx + charW * 0.5) * SCALE), 0, LW - 1);
+        const idx = (ly * LW + lx) * 4;
+
+        const r = litData[idx];
+        const g = litData[idx + 1];
+        const b = litData[idx + 2];
+        const regVal = regData[idx];
+
+        // Figure/ground separation: dim the ocean text so the whale & sharks BLAZE out of it at full phone resolution
+        const isSubject = regVal >= 50 && regVal < 240;
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        const gain = isSubject ? (1.32 + lum * 0.28) : (regVal >= 240 ? 1.0 : 0.50);
+        const rr = clamp(Math.round(r * gain), 0, 255);
+        const gg = clamp(Math.round(g * gain), 0, 255);
+        const bb = clamp(Math.round(b * gain), 0, 255);
+
+        const stream = regionStream(regVal);
+        const ch = stream[(col + rowOffset) % stream.length];
+
+        outCtx.font = isSubject ? fontStrSubject : fontStrNorm;
+        outCtx.fillStyle = `rgb(${rr},${gg},${bb})`;
+        outCtx.fillText(ch, cx, cy);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // PASS C: Crisp Opening Hook & Final SHARK Comment CTA (100% fillText!)
+    // ---------------------------------------------------------
+    outCtx.save();
+    outCtx.textAlign = 'center';
+
+    // Act I Hook (0.3s -> 3.8s) cleanly in deep lower third so Whale + Sharks at top/mid are 100% unobstructed!
+    const hookA = smoothstep(0.3, 0.9, t) * (1 - smoothstep(3.1, 3.8, t));
+    if (hookA > 0.01) {
+      const hy = isVertical ? H * 0.83 : H * 0.83;
+      // Dark readability shadow via text shadow (pure text rendering)
+      outCtx.shadowColor = 'rgba(2, 8, 22, 0.95)';
+      outCtx.shadowBlur = 14;
+      outCtx.font = `700 ${isVertical ? 14 : 16}px "Consolas", monospace`;
+      outCtx.fillStyle = `rgba(248, 206, 92, ${(hookA * 0.98).toFixed(3)})`;
+      outCtx.fillText('0 IMAGES  ·  0 VIDEO CLIPS  ·  100% LIVING WORDS', W * 0.5, hy - 34);
+
+      outCtx.font = `700 ${isVertical ? 30 : 38}px Georgia, "Times New Roman", serif`;
+      outCtx.fillStyle = `rgba(255, 255, 255, ${hookA.toFixed(3)})`;
+      outCtx.fillText('ZOOM IN ON THE WHALE & SHARKS.', W * 0.5, hy + 4);
+      outCtx.fillStyle = `rgba(128, 232, 255, ${hookA.toFixed(3)})`;
+      outCtx.fillText('EVERY PIXEL IS ITS OWN WORD.', W * 0.5, hy + (isVertical ? 40 : 48));
+    }
+
+    // Act V Final Reveal & SHARK Keyword CTA (25.6s -> 30.0s)
+    const ctaA = smoothstep(25.6, 26.7, t);
+    if (ctaA > 0.01) {
+      const cy = H * 0.52;
+      outCtx.shadowColor = 'rgba(1, 6, 18, 0.98)';
+      outCtx.shadowBlur = 22;
+
+      outCtx.font = `700 ${isVertical ? 14 : 16}px "Consolas", monospace`;
+      outCtx.fillStyle = `rgba(136, 234, 255, ${(ctaA * 0.98).toFixed(3)})`;
+      outCtx.fillText('[ 100% WORDS & CODE · 0 IMAGES · 0 AI VIDEO ]', W * 0.5, cy - (isVertical ? 96 : 86));
+
+      outCtx.font = `700 ${isVertical ? 68 : 78}px Georgia, "Times New Roman", serif`;
+      outCtx.fillStyle = `rgba(255, 255, 255, ${ctaA.toFixed(3)})`;
+      outCtx.fillText('APEX', W * 0.5, cy - 20);
+
+      outCtx.font = `700 ${isVertical ? 25 : 30}px "Consolas", monospace`;
+      outCtx.fillStyle = `rgba(250, 204, 84, ${ctaA.toFixed(3)})`;
+      outCtx.fillText('COMMENT "SHARK" FOR THE CODE', W * 0.5, cy + 46);
+
+      outCtx.font = `700 ${isVertical ? 17 : 20}px "Consolas", monospace`;
+      outCtx.fillStyle = `rgba(190, 238, 255, ${(ctaA * 0.95).toFixed(3)})`;
+      outCtx.fillText('dreamnet-code-studio.pages.dev', W * 0.5, cy + 92);
+    }
+
+    outCtx.restore();
+  }
+
+  window.__APEX = { W, H, FPS, DURATION, TOTAL_FRAMES, renderFrame };
+  renderFrame(Number(params.get('t') || 14.8));
+})();
+</script>
+</body>
+</html>
