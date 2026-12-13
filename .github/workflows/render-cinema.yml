@@ -1,0 +1,73 @@
+name: Render Words Cinema (Cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      film:
+        description: "Film to render in the cloud"
+        required: true
+        default: "apex"
+        type: choice
+        options:
+          - apex
+          - wordcraft
+      seconds:
+        description: "Duration override in seconds (0 = full film)"
+        required: true
+        default: "0"
+        type: string
+      publish_release:
+        description: "Publish rendered MP4s & posters as a GitHub Release (permanent CDN URLs, up to 2GB/file)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg & Playwright Chromium
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+          npm install
+          npx playwright install chromium
+
+      - name: Render 9:16 + 16:9 Cuts, Posters & Manifest
+        run: |
+          node scripts/render-cloud.mjs --film "${{ inputs.film }}" --seconds "${{ inputs.seconds }}"
+
+      - name: Upload Cloud Render Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: words-cinema-${{ inputs.film }}-${{ github.run_number }}
+          path: |
+            outputs/${{ inputs.film }}/*.mp4
+            outputs/${{ inputs.film }}/*.png
+            outputs/${{ inputs.film }}/manifest.json
+          retention-days: 30
+
+      - name: Publish Permanent GitHub Release (Optional)
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.film }}-run-${{ github.run_number }}"
+          gh release create "$TAG" \
+            outputs/${{ inputs.film }}/*.mp4 \
+            outputs/${{ inputs.film }}/*.png \
+            outputs/${{ inputs.film }}/manifest.json \
+            --title "DreamNet Words Cinema — ${{ inputs.film }} (#${{ github.run_number }})" \
+            --notes "Rendered 100% in the cloud via GitHub Actions ($0.00 spend, 0 images, 0 diffusion)."
