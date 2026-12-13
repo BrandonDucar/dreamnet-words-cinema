@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WORDCRAFT — Words-Only Code Cinema</title>
+<style>
+  html,body{margin:0;padding:0;background:#05080f;overflow:hidden}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="stage" width="1280" height="720"></canvas>
+<script>
+const OCEAN_WORDS = ['WAVE','DRIFT','SIGNAL','SYNC','RETRY','ASYNC','MEMORY','PROOF','BYTE','LOOP','TIDE','FLOW','HASH','STATE','ECHO','CRAFT','CODE','LIGHT'];
+const RAIN_TOKENS = ['|','/','=>','::','0x','{}','()','&&','!==','>>','//','[]'];
+const TOWER_WORDS = ['TRUTH','PROOF','VERIFY','MEMORY','TRUST','SIGNAL','SHA256','GUARD','BUILD','LOCAL','OWNER','CHECK','CHAIN','FRESH','AUDIT','CRAFT'];
+const BEAM_PHRASES = ['WORDS ONLY','PURE CODE','REAL MOTION','ZERO DIFFUSION','30 FPS LOCKED','VERIFY FIRST','DREAMNET'];
+const HELIX_TOKENS = ['const','await','render(t)','sha256()','frame[t]','fillText','30.0fps','48kHz','words[]','verify','signal','memory','proof','build','ship()','craft'];
+const STAR_WORDS = ['PROOF','CRAFT','SIGNAL','BUILD','VERIFY','MEMORY','LIGHT','CODE','REAL','OWN'];
+
+function seeded(n) {
+  let x = (n >>> 0) || 1;
+  return () => {
+    x = (x + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(x ^ (x >>> 15), 1 | x);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function smoothstep(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// Pre-sample dense word-filled giant letters offscreen so Act III giant typography is literally constructed out of tiny readable words!
+const giantCache = new Map();
+function getGiantWordCloud(width, height, isVertical) {
+  const key = `${width}x${height}`;
+  if (giantCache.has(key)) return giantCache.get(key);
+
+  const off = document.createElement('canvas');
+  off.width = width;
+  off.height = height;
+  const octx = off.getContext('2d', { willReadFrequently: true });
+  octx.fillStyle = '#ffffff';
+  octx.textAlign = 'center';
+  octx.textBaseline = 'middle';
+
+  const lines = isVertical
+    ? ['WORDS', 'ONLY.', 'PURE', 'CODE.']
+    : ['WORDS ONLY.', 'PURE CODE.'];
+  const fontSize = isVertical ? Math.round(width * 0.21) : Math.round(height * 0.22);
+  octx.font = `900 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
+  const lineGap = fontSize * 1.12;
+  const startY = height * 0.46 - ((lines.length - 1) * lineGap) / 2;
+  lines.forEach((ln, i) => octx.fillText(ln, width * 0.5, startY + i * lineGap));
+
+  const px = octx.getImageData(0, 0, width, height).data;
+  const stepX = isVertical ? 18 : 22;
+  const stepY = isVertical ? 14 : 15;
+  const pts = [];
+  const rand = seeded(20261213);
+  let idx = 0;
+  for (let y = Math.round(height * 0.14); y < Math.round(height * 0.84); y += stepY) {
+    for (let x = Math.round(width * 0.06); x < Math.round(width * 0.94); x += stepX) {
+      if (px[(y * width + x) * 4 + 3] > 120) {
+        const isLower = y > height * 0.47;
+        pts.push({
+          tx: x,
+          ty: y,
+          ox: width * 0.5 + (rand() - 0.5) * width * 1.15,
+          oy: height * 0.5 + (rand() - 0.5) * height * 1.15,
+          word: isLower ? HELIX_TOKENS[idx % HELIX_TOKENS.length] : TOWER_WORDS[idx % TOWER_WORDS.length],
+          gold: !isLower,
+          phase: rand() * Math.PI * 2
+        });
+        idx++;
+      }
+    }
+  }
+  giantCache.set(key, pts);
+  return pts;
+}
+
+window.renderFrame = function renderFrame(t, width, height) {
+  const canvas = document.getElementById('stage');
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const isVertical = height > width;
+
+  // Deep midnight obsidian canvas base (only fillRect for solid background clear — ALL art is words & code!)
+  ctx.fillStyle = '#05080f';
+  ctx.fillRect(0, 0, width, height);
+
+  const act1Fade = 1 - smoothstep(7.2, 8.2, t);
+  const towerRise = smoothstep(3.1, 4.7, t) * (1 - smoothstep(7.3, 8.3, t));
+  const beamPower = smoothstep(4.3, 5.1, t) * (1 - smoothstep(7.2, 8.0, t));
+  const helixPower = smoothstep(7.2, 8.0, t) * (1 - smoothstep(9.0, 9.8, t));
+  const giantPower = smoothstep(8.7, 9.7, t) * (1 - smoothstep(11.3, 12.1, t));
+  const outroPower = smoothstep(11.5, 12.3, t);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // 1. FALLING CODE RAIN & STARFIELD WORDS (Act I-II rain, Act III-IV living star-words)
+  const rainRand = seeded(909);
+  const rainCount = isVertical ? 85 : 110;
+  for (let i = 0; i < rainCount; i++) {
+    const bx = rainRand() * width;
+    const by = rainRand() * height;
+    const spd = 120 + rainRand() * 240;
+    const drift = -28 - rainRand() * 35;
+    const tok = RAIN_TOKENS[i % RAIN_TOKENS.length];
+    if (act1Fade > 0.02) {
+      const rx = ((bx + drift * t) % width + width) % width;
+      const ry = ((by + spd * t) % (height * 0.68));
+      const a = (0.14 + (i % 4) * 0.06) * act1Fade;
+      ctx.font = `600 ${isVertical ? 12 : 13}px Consolas, "Courier New", monospace`;
+      ctx.fillStyle = i % 5 === 0 ? `rgba(56, 189, 248, ${a.toFixed(3)})` : `rgba(148, 163, 184, ${a.toFixed(3)})`;
+      ctx.fillText(tok, rx, ry);
+    }
+    if (outroPower > 0.02 || helixPower > 0.02 || giantPower > 0.02) {
+      const starA = Math.max(outroPower, helixPower * 0.7, giantPower * 0.55) * (0.14 + 0.14 * Math.sin(t * 2.4 + i));
+      const sx = ((bx + Math.sin(t * 0.45 + i) * 18) % width + width) % width;
+      const sy = ((by + Math.cos(t * 0.35 + i * 0.7) * 12) % height + height) % height;
+      ctx.font = `600 ${10 + (i % 3)}px Consolas, monospace`;
+      ctx.fillStyle = i % 3 === 0 ? `rgba(234, 179, 74, ${starA.toFixed(3)})` : `rgba(46, 196, 182, ${starA.toFixed(3)})`;
+      ctx.fillText(STAR_WORDS[i % STAR_WORDS.length], sx, sy);
+    }
+  }
+
+  // 2. ACT I & II — 3D PERSPECTIVE WORD OCEAN (Every wave built from living undulating words)
+  if (act1Fade > 0.01) {
+    const horizonY = height * (isVertical ? 0.58 : 0.56);
+    const rows = isVertical ? 17 : 15;
+    for (let r = 0; r < rows; r++) {
+      const depth = r / (rows - 1); // 0 = far horizon, 1 = close foreground
+      const baseY = horizonY + Math.pow(depth, 1.45) * (height - horizonY - 24);
+      const fontSize = Math.round((isVertical ? 9 : 10) + depth * (isVertical ? 15 : 17));
+      const cols = Math.max(5, Math.round((isVertical ? 7 : 13) - depth * 4));
+      ctx.font = `700 ${fontSize}px Consolas, "Courier New", monospace`;
+
+      for (let c = -1; c <= cols + 1; c++) {
+        const scrollX = ((t * (26 + depth * 92) + r * 47) % (width / cols));
+        const wx = (c / cols) * width - scrollX;
+        const wave1 = Math.sin(wx * 0.011 + t * (2.2 + depth * 1.4) + r * 0.65) * (6 + depth * 22);
+        const wave2 = Math.cos(wx * 0.023 - t * 1.7 + r) * (3 + depth * 8);
+        const wy = baseY + wave1 + wave2;
+        const crest = clamp((-wave1 / (6 + depth * 22) + 1) * 0.5, 0, 1);
+
+        const word = OCEAN_WORDS[(r * 7 + c + 100) % OCEAN_WORDS.length];
+        const alpha = (0.22 + depth * 0.72) * act1Fade;
+        if (crest > 0.68 && beamPower > 0.2) {
+          ctx.fillStyle = `rgba(234, 179, 74, ${(alpha * 0.95).toFixed(3)})`;
+        } else if (crest > 0.55) {
+          ctx.fillStyle = `rgba(56, 189, 248, ${(alpha * 0.92).toFixed(3)})`;
+        } else {
+          ctx.fillStyle = `rgba(46, 196, 182, ${(alpha * (0.45 + depth * 0.45)).toFixed(3)})`;
+        }
+        ctx.fillText(word, wx, wy);
+      }
+    }
+
+    // Small word-built boat riding the foreground wave
+    const boatX = width * (isVertical ? 0.24 : 0.22) + Math.sin(t * 0.65) * 32;
+    const boatWaveY = horizonY + Math.pow(0.76, 1.45) * (height - horizonY - 24) + Math.sin(boatX * 0.011 + t * 3.2) * 18 - 18;
+    const tilt = Math.cos(boatX * 0.011 + t * 3.2) * 0.14;
+    ctx.save();
+    ctx.translate(boatX, boatWaveY);
+    ctx.rotate(tilt);
+    ctx.font = `800 ${isVertical ? 14 : 15}px Consolas, monospace`;
+    ctx.fillStyle = `rgba(243, 246, 251, ${(0.95 * act1Fade).toFixed(3)})`;
+    ctx.fillText('/|', 0, -24);
+    ctx.fillText('SAIL', 4, -10);
+    ctx.fillStyle = `rgba(234, 179, 74, ${(0.95 * act1Fade).toFixed(3)})`;
+    ctx.fillText('\\_CRAFT_/', 0, 4);
+    ctx.restore();
+
+    // Act I Kinetic Opening Title (built from crisp text)
+    const openAlpha = smoothstep(0.25, 0.9, t) * (1 - smoothstep(2.9, 3.6, t));
+    if (openAlpha > 0.01) {
+      ctx.font = `700 ${isVertical ? 14 : 15}px Consolas, monospace`;
+      ctx.fillStyle = `rgba(234, 179, 74, ${(openAlpha * 0.92).toFixed(3)})`;
+      ctx.fillText('0 IMAGES · 0 VIDEO CLIPS · 100% CODE', width * 0.5, height * 0.17);
+      ctx.font = `900 ${isVertical ? 44 : 58}px Georgia, "Times New Roman", serif`;
+      ctx.fillStyle = `rgba(243, 246, 251, ${openAlpha.toFixed(3)})`;
+      ctx.fillText('EVERY PIXEL HERE', width * 0.5, height * 0.26);
+      ctx.fillStyle = `rgba(56, 189, 248, ${openAlpha.toFixed(3)})`;
+      ctx.fillText('IS A LIVING WORD.', width * 0.5, height * (isVertical ? 0.325 : 0.365));
+    }
+  }
+
+  // 3. ACT II — LIGHTHOUSE & SWEEPING BEAM BUILT 100% FROM WORDS
+  if (towerRise > 0.01) {
+    const lx = width * (isVertical ? 0.62 : 0.66);
+    const baseY = height * (isVertical ? 0.63 : 0.62);
+    const towerH = height * (isVertical ? 0.34 : 0.42);
+    const tiers = 16;
+
+    for (let k = 0; k < tiers; k++) {
+      const frac = k / (tiers - 1); // 0 bottom -> 1 top lantern
+      const appear = clamp((towerRise * 1.4 - frac * 0.55) / 0.5, 0, 1);
+      if (appear <= 0) continue;
+      const ty = baseY - frac * towerH + (1 - appear) * 28;
+      const wWord = TOWER_WORDS[k % TOWER_WORDS.length];
+      const repeatCount = Math.max(1, Math.round(3.2 - frac * 2.1));
+      const rowText = Array.from({ length: repeatCount }, (_, j) => TOWER_WORDS[(k + j) % TOWER_WORDS.length]).join(' ');
+      const fSize = Math.round((isVertical ? 13 : 14) - frac * 2);
+      ctx.font = `800 ${fSize}px Consolas, monospace`;
+      const isBand = k % 3 === 0;
+      ctx.fillStyle = isBand
+        ? `rgba(234, 179, 74, ${(0.95 * appear * towerRise).toFixed(3)})`
+        : `rgba(243, 246, 251, ${(0.88 * appear * towerRise).toFixed(3)})`;
+      ctx.fillText(rowText, lx, ty);
+    }
+
+    // Lantern Crown made of glowing symbols
+    const lanternY = baseY - towerH - 18;
+    ctx.font = `900 ${isVertical ? 18 : 20}px Consolas, monospace`;
+    ctx.fillStyle = `rgba(255, 226, 138, ${towerRise.toFixed(3)})`;
+    ctx.fillText('<<< * SIGNAL * >>>', lx, lanternY);
+
+    // Sweeping Radiating Word-Beam
+    if (beamPower > 0.01) {
+      const sweepAngle = -Math.PI * 0.86 + Math.sin((t - 4.3) * 1.45) * 0.24;
+      for (let ray = -2; ray <= 2; ray++) {
+        const ang = sweepAngle + ray * 0.085;
+        for (let step = 1; step <= 5; step++) {
+          const dist = step * (isVertical ? 74 : 115);
+          const bx = lx + Math.cos(ang) * dist;
+          const by = lanternY + Math.sin(ang) * dist;
+          const phrase = BEAM_PHRASES[(step + ray + 10) % BEAM_PHRASES.length];
+          const fade = clamp(1 - step * 0.14, 0.2, 1) * beamPower * (1 - Math.abs(ray) * 0.2);
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(ang + Math.PI);
+          ctx.font = `800 ${Math.round(12 + step * 1.8)}px Consolas, monospace`;
+          ctx.fillStyle = ray === 0
+            ? `rgba(255, 214, 102, ${fade.toFixed(3)})`
+            : `rgba(56, 189, 248, ${(fade * 0.8).toFixed(3)})`;
+          ctx.fillText(phrase, 0, 0);
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  // 4. ACT III (PART 1) — 3D SPINNING CODE HELIX MADE OF CODE TOKENS
+  if (helixPower > 0.01) {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const radiusX = width * (isVertical ? 0.34 : 0.26);
+    const radiusY = height * (isVertical ? 0.34 : 0.36);
+    const count = 88;
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const strand = i % 3;
+      const frac = i / count;
+      const angle = frac * Math.PI * 5 + (t - 7.2) * 3.8 + strand * ((Math.PI * 2) / 3);
+      const z = Math.cos(angle);
+      const x = cx + Math.sin(angle) * radiusX * (0.85 + 0.25 * Math.sin(t * 2 + frac * 6));
+      const y = cy + (frac - 0.5) * radiusY * 2;
+      items.push({ x, y, z, strand, tok: HELIX_TOKENS[i % HELIX_TOKENS.length] });
+    }
+    items.sort((a, b) => a.z - b.z);
+    for (const it of items) {
+      const depth = (it.z + 1) * 0.5;
+      const fSize = Math.round((isVertical ? 11 : 12) + depth * 15);
+      const alpha = (0.28 + depth * 0.72) * helixPower;
+      ctx.font = `800 ${fSize}px Consolas, monospace`;
+      ctx.fillStyle = it.strand === 0
+        ? `rgba(234, 179, 74, ${alpha.toFixed(3)})`
+        : it.strand === 1
+          ? `rgba(46, 196, 182, ${alpha.toFixed(3)})`
+          : `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+      ctx.fillText(it.tok, it.x, it.y);
+    }
+  }
+
+  // 5. ACT III (PART 2) — GIANT ARCHITECTURAL TYPOGRAPHY BUILT OUT OF MICRO-WORDS
+  if (giantPower > 0.01) {
+    const pts = getGiantWordCloud(width, height, isVertical);
+    const settle = smoothstep(8.7, 9.75, t);
+    const scatter = smoothstep(11.15, 12.05, t);
+    const fontPx = isVertical ? 10 : 11;
+    ctx.font = `800 ${fontPx}px Consolas, monospace`;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      let x = p.ox + (p.tx - p.ox) * settle;
+      let y = p.oy + (p.ty - p.oy) * settle;
+      if (scatter > 0) {
+        x += Math.cos(p.phase) * scatter * width * 0.35;
+        y += Math.sin(p.phase) * scatter * height * 0.35;
+      } else {
+        y += Math.sin(t * 5 + p.phase) * 1.4;
+      }
+      const alpha = giantPower * (0.72 + 0.28 * Math.sin(t * 4 + p.phase));
+      ctx.fillStyle = p.gold
+        ? `rgba(234, 179, 74, ${alpha.toFixed(3)})`
+        : `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+      ctx.fillText(p.word, x, y);
+    }
+  }
+
+  // 6. ACT IV — CRISP DESTINATION LOCKUP + LIVING BREATHING CODE BORDER
+  if (outroPower > 0.01) {
+    const pulse = 0.88 + 0.12 * Math.sin(t * 3.6);
+    ctx.font = `700 ${isVertical ? 15 : 16}px Consolas, monospace`;
+    ctx.fillStyle = `rgba(46, 196, 182, ${(outroPower * 0.95).toFixed(3)})`;
+    ctx.fillText('[ 100% WORDS + CODE · ZERO DIFFUSION · 30.0 FPS ]', width * 0.5, height * 0.32);
+
+    ctx.font = `900 ${isVertical ? 46 : 64}px Georgia, "Times New Roman", serif`;
+    ctx.fillStyle = `rgba(243, 246, 251, ${(outroPower * pulse).toFixed(3)})`;
+    ctx.fillText('DREAMNET', width * 0.5, height * 0.44);
+    ctx.fillStyle = `rgba(234, 179, 74, ${outroPower.toFixed(3)})`;
+    ctx.fillText('CODE STUDIO', width * 0.5, height * (isVertical ? 0.51 : 0.55));
+
+    ctx.font = `700 ${isVertical ? 20 : 24}px Consolas, monospace`;
+    ctx.fillStyle = `rgba(56, 189, 248, ${outroPower.toFixed(3)})`;
+    ctx.fillText('dreamnet-code-studio.pages.dev', width * 0.5, height * (isVertical ? 0.62 : 0.68));
+
+    ctx.font = `600 ${isVertical ? 14 : 15}px Consolas, monospace`;
+    ctx.fillStyle = `rgba(158, 176, 199, ${(outroPower * 0.88).toFixed(3)})`;
+    ctx.fillText('Interactive Sand Studio · Browser Verifier · MemFile Continuity', width * 0.5, height * (isVertical ? 0.68 : 0.75));
+  }
+
+  // Live code telemetry footer (pure text, subtly ticking every frame!)
+  const frameIdx = Math.round(t * 30);
+  ctx.font = `600 ${isVertical ? 11 : 12}px Consolas, monospace`;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.62)';
+  ctx.fillText(
+    `renderFrame(t=${t.toFixed(2)}s, frame=${String(frameIdx).padStart(3,'0')}/420) // 100% fillText() · 0 images`,
+    width * 0.5,
+    height - (isVertical ? 36 : 24)
+  );
+};
+</script>
+</body>
+</html>
